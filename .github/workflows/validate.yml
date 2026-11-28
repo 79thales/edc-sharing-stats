@@ -97,7 +97,7 @@ jobs:
         run: |
           python -m pip install "playwright==1.64.0"
           python -m playwright install --with-deps chromium
-          pytest tests_homeassistant -q --basetemp=test-output
+          pytest -p no:respx tests_homeassistant -q --basetemp=test-output
       - uses: actions/upload-artifact@v4
         if: always()
         with:
