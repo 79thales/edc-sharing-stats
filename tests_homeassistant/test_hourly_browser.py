@@ -191,9 +191,15 @@ async def test_generated_graph_and_selected_day(
                 has_text="Sharing, consumption and grid – Whole group"
             )
             chart = card.locator("statistics-chart")
-            await expect(
-                card.get_by_text(re.compile("No statistics", re.IGNORECASE))
-            ).to_be_visible()
+            # Po navigaci ověř skutečné výchozí období. Text prázdného grafu
+            # je stav vykreslování a nemusí být vidět v každé verzi frontendu.
+            handle = await chart.element_handle()
+            await page.wait_for_function(
+                "el => el.startTime?.toLocaleDateString('sv-SE', {timeZone: 'Europe/Prague'}) === '"
+                + moment.date().isoformat()
+                + "'",
+                arg=handle,
+            )
             picker = page.locator("hui-energy-date-selection-card")
             previous = picker.get_by_role(
                 "button", name=re.compile("previous", re.IGNORECASE)
