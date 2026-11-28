@@ -15,7 +15,14 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+# Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ModuleNotFoundError as error:
+    if error.name != "pytest_homeassistant":
+        raise
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.edc_sharing.api import EdcApiClient
 from custom_components.edc_sharing.api_policy import (
@@ -248,7 +255,13 @@ async def test_cached_start_exposes_diagnostics_but_does_not_import_or_send_unti
         group_state = hass.states.get(group_sensor.entity_id)
         assert float(group_state.state) == 10
         assert group_state.attributes["data_date"] == "2026-10-12"
-        assert group_state.attributes["friendly_name"] == "My retained sharing"
+        # Uživatelský název musí přežít v registru. Novější HA k němu
+        # při výpočtu friendly_name přidává název zařízení.
+        assert registry.async_get(group_sensor.entity_id).name == "My retained sharing"
+        assert group_state.attributes["friendly_name"] in {
+            "My retained sharing",
+            "Synthetic group My retained sharing",
+        }
         assert group_state.attributes["data_source"] == "retained_history"
         assert group_state.attributes["last_fetch_result"] == "failed"
         assert hass.states.get(source_sensor.entity_id).state == "producer"

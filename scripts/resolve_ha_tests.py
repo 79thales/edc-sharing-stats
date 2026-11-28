@@ -33,6 +33,26 @@ def resolve_environment(
     version = core["version"]
     if re.fullmatch(r"\d{4}\.\d+\.\d+", version) is None:
         raise ValueError("Home Assistant must be an exact stable release")
+    # Oficiální plugin od řady 2026.11 sdílí číslo vydání s HA.
+    # Kontrolujeme i skutečnou nepodmíněnou závislost a dostupný soubor.
+    if tuple(map(int, version.split("."))) >= (2026, 11, 0):
+        package = "pytest-homeassistant"
+        release = fetch(package, version)
+        info = release["info"]
+        if (
+            info["version"] != version
+            or f"homeassistant=={version}" not in {
+                item.replace(" ", "") for item in info.get("requires_dist") or []
+            }
+            or not any(not file.get("yanked", False) for file in release["urls"])
+        ):
+            raise ValueError(f"Invalid {package} release for Home Assistant {version}")
+        return {
+            "homeassistant": version,
+            "test_plugin": version,
+            "test_plugin_package": package,
+            "python": "3.14",
+        }
     plugin = fetch("pytest-homeassistant-custom-component", None)
     candidates = sorted(
         (
@@ -66,6 +86,7 @@ def resolve_environment(
         return {
             "homeassistant": version,
             "test_plugin": candidate,
+            "test_plugin_package": "pytest-homeassistant-custom-component",
             "python": f"{major}.{minor}",
         }
     raise ValueError(
