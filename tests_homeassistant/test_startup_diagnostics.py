@@ -15,7 +15,13 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+# Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ModuleNotFoundError as error:
+    if error.name != "pytest_homeassistant":
+        raise
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.edc_sharing.api import EdcApiClient
 from custom_components.edc_sharing.api_policy import (

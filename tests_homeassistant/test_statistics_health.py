@@ -9,10 +9,19 @@ from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_test_home_assistant,
-)
+# Obě testovací prostředí instalují pouze svůj odpovídající plugin.
+try:
+    from pytest_homeassistant.common import (
+        MockConfigEntry,
+        async_test_home_assistant,
+    )
+except ModuleNotFoundError as error:
+    if error.name != "pytest_homeassistant":
+        raise
+    from pytest_homeassistant_custom_component.common import (
+        MockConfigEntry,
+        async_test_home_assistant,
+    )
 
 from custom_components.edc_sharing.calculation import (
     EanInfo,

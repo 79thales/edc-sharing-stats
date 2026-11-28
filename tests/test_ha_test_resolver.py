@@ -42,7 +42,7 @@ class TestEnvironmentResolver(unittest.TestCase):
         result = resolve_environment(fetch=self.fetch)
         self.assertEqual(
             result,
-            {"homeassistant": "2026.9.4", "test_plugin": "0.13.367", "python": "3.14"},
+            {"homeassistant": "2026.9.4", "test_plugin": "0.13.367", "test_plugin_package": "pytest-homeassistant-custom-component", "python": "3.14"},
         )
 
     def test_minimum_ha_uses_a_matching_plugin(self):
