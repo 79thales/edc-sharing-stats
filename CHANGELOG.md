@@ -1,5 +1,15 @@
 # Přehled změn / Changelog
 
+## 0.2.14 – 2026-11-28
+
+### Čeština
+
+- Validační sada pro HA 2026.11.3 používá oficiální pytest-homeassistant se shodnou verzí core. Test hodinového grafu ověřuje vybraný místní den a vykreslené hodnoty i při změně letního času.
+
+### English
+
+- Validation for HA 2026.11.3 uses the official pytest-homeassistant package at the matching core version. The hourly chart test verifies the selected local day and rendered values across daylight-saving changes.
+
 ## 0.2.13 – 2026-10-19
 
 ### Čeština
