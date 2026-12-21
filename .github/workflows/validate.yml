@@ -29,6 +29,8 @@ jobs:
   dashboard-minimum-home-assistant:
     name: Dashboard and billing tests – HA 2026.8.0
     runs-on: ubuntu-latest
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/.github/ha-test-constraints.txt
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -68,6 +70,8 @@ jobs:
     name: Dashboard and billing tests – HA ${{ matrix.homeassistant }}
     needs: dashboard-test-environments
     runs-on: ubuntu-latest
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/.github/ha-test-constraints.txt
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.dashboard-test-environments.outputs.matrix) }}
