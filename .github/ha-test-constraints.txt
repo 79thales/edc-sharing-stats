@@ -1,0 +1,5 @@
+# Pouze pro funkční testy v CI. Testovací plugin při přípravě prostředí
+# nahrazuje habluetooth.util.recover_adapter, který řada 10 odstranila.
+# Verze 9.0.0 prošla na minimálním i aktuálním HA. Omezení lze odstranit,
+# až přesné verze testovacích pluginů pro obě prostředí zvládnou novou API.
+habluetooth==9.0.0
