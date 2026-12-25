@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, ClassVar
 
@@ -25,16 +25,30 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import EdcConfigEntry
 from .calculation import (
+    PRAGUE_TZ,
     EanInfo,
     SharingStatistics,
     SurplusUtilization,
     TargetPeriodSummary,
     TargetSharingStatistics,
 )
-from .const import CONF_SSE_ID, CONF_SSE_NAME, DOMAIN
+from .const import (
+    CONF_SALE_PRICE,
+    CONF_SSE_ID,
+    CONF_SSE_NAME,
+    DEFAULT_SALE_PRICE,
+    DOMAIN,
+)
 from .coordinator import EdcSharingCoordinator
-from .ean_settings import ean_location, ean_name
+from .ean_settings import configured_ean_settings, ean_location, ean_name
+from .economics import (
+    CONF_ECONOMICS,
+    configured_schedule,
+    recipient_period,
+    summarize_period,
+)
 from .energy import energy_statistic_id, energy_targets, target_hourly_statistic_id
+from .surplus_analysis import daily_surplus_summary, hourly_surplus_cells
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -318,6 +332,8 @@ async def async_setup_entry(
             EdcUpdateAttemptSensor(entry),
             EdcHistoryBackfillStatusSensor(entry),
             EdcHistoryEarliestDateSensor(entry),
+            *(EdcEconomicsSensor(entry, key) for key in ECONOMICS_KEYS),
+            EdcSurplusHoursSensor(entry),
         ]
     )
     known_eans: set[tuple[str, str]] = set()
@@ -346,12 +362,258 @@ async def async_setup_entry(
                     )
                     for description in TARGET_SENSORS
                 )
+                entities.extend(
+                    EdcEconomicsSensor(entry, key, item.ean)
+                    for key in RECIPIENT_ECONOMICS_KEYS
+                )
         async_add_entities(entities)
 
     async_add_new_eans()
     entry.async_on_unload(
         entry.runtime_data.coordinator.async_add_listener(async_add_new_eans)
     )
+
+
+ECONOMICS_KEYS = (
+    "economic_sharing_value", "economic_producer_benefit",
+    "economic_recipient_savings", "economic_group_benefit",
+)
+RECIPIENT_ECONOMICS_KEYS = (
+    "economic_sharing_cost", "economic_purchase_value",
+    "economic_savings", "economic_savings_percentage",
+)
+
+
+class EdcEconomicsSensor(CoordinatorEntity[EdcSharingCoordinator], SensorEntity):
+    """Výsledek posledního dostupného měsíce v Kč i při výpadku čtení EDC."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_native_unit_of_measurement = "CZK"
+    _unrecorded_attributes: ClassVar[frozenset[str]] = frozenset({"periods"})
+
+    def __init__(self, entry: EdcConfigEntry, key: str, ean: str | None = None) -> None:
+        super().__init__(entry.runtime_data.coordinator)
+        self._entry = entry
+        self._key = key
+        self._ean = ean
+        self._attr_translation_key = key
+        group_id = str(entry.data[CONF_SSE_ID])
+        device_id = f"{group_id}_target_{ean}" if ean is not None else group_id
+        self._attr_unique_id = f"{device_id}_{key}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, device_id)})
+        if key == "economic_savings_percentage":
+            self._attr_device_class = None
+            self._attr_native_unit_of_measurement = PERCENTAGE
+
+    def _summary(self, *, extended: bool = False) -> tuple[dict, dict]:
+        """Přečte uložené dny. Vedle stavu měsíce nabízí další období v atributech."""
+        options = self._entry.options
+        if PRAGUE_TZ is None:
+            return {}, {}
+        group_price = Decimal(str(options.get(
+            CONF_SALE_PRICE, self._entry.data.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE)
+        )))
+        prices = configured_ean_settings(options)
+        today = datetime.now(PRAGUE_TZ).date()
+        group_rows = self.coordinator._history_days
+        targets = self.coordinator._history_target_days
+        if self._ean is not None:
+            rows = targets.get(self._ean, {})
+
+            def calculate(start, end):
+                return recipient_period(
+                    rows, options, self._ean, group_price,
+                    prices.get(self._ean, {}).get("price"), start, end,
+                )
+        else:
+            rows = group_rows
+
+            def calculate(start, end):
+                return summarize_period(
+                    group_rows, targets, options, group_price,
+                    lambda ean: prices.get(ean, {}).get("price"), start, end,
+                )
+        dates = [day for day in rows if day < today]
+        if not dates:
+            return {}, {}
+        end = max(dates)
+        month_start = end.replace(day=1)
+        values, attributes = calculate(month_start, end)
+        if extended:
+            if self._ean is not None:
+                # Podíl je porovnatelný jen za shodné, úplné dny skupiny
+                # a místa. U průměru dělíme počtem dnů v úplném období.
+                expected = attributes["expected_days"]
+                matching_group = [
+                    group_rows[day] for day in rows
+                    if month_start <= day <= end and day in group_rows
+                    and rows[day].complete and group_rows[day].complete
+                ]
+                if len(matching_group) == expected:
+                    total = sum((row.shared for row in matching_group), Decimal(0))
+                    own = sum((rows[row.day].shared for row in matching_group), Decimal(0))
+                    if total > 0 and own <= total:
+                        attributes["sharing_share_percentage"] = float(own * 100 / total)
+                savings = values.get("economic_savings")
+                if savings is not None:
+                    attributes["average_daily_savings_czk"] = float(savings / expected)
+            previous_end = month_start - timedelta(days=1)
+            periods = {}
+            for name, first, last in (
+                ("latest_day", end, end),
+                ("previous_month", previous_end.replace(day=1), previous_end),
+                ("year_to_date", end.replace(month=1, day=1), end),
+                ("retained_history", min(dates), end),
+            ):
+                totals, coverage = calculate(first, last)
+                value = totals.get(self._key)
+                periods[name] = {**coverage, "value": float(value) if value is not None else None}
+            attributes["periods"] = periods
+            # Diagnostika uvádí počet zadaných sazeb tohoto rozsahu.
+            scope = "group" if self._ean is None else self._ean
+            from_options = options.get(CONF_ECONOMICS, {})
+            attributes["configured_price_periods"] = {
+                kind: len(value.splitlines())
+                for kind, value in from_options.get(scope, {}).items()
+            }
+        return values, attributes
+
+    @property
+    def available(self) -> bool:
+        return self.native_value is not None
+
+    @property
+    def native_value(self) -> Decimal | None:
+        return self._summary()[0].get(self._key)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return self._summary(extended=True)[1]
+
+
+class EdcSurplusHoursSensor(CoordinatorEntity[EdcSharingCoordinator], SensorEntity):
+    """Časové profily za posledních 7, 30 a 90 dní dostupných hodin EDC."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "surplus_hourly_analysis"
+    # Matice slouží dashboardu. Recorder by opakovaně ukládal celý její obsah.
+    _unrecorded_attributes: ClassVar[frozenset[str]] = frozenset(
+        {"cells", "cells_7", "cells_90", "cells_month", "cells_previous_month",
+         "cells_year", "cells_custom", "daily_summary", "daily_comparison"}
+    )
+
+    def __init__(self, entry: EdcConfigEntry) -> None:
+        super().__init__(entry.runtime_data.coordinator)
+        group_id = str(entry.data[CONF_SSE_ID])
+        self._attr_unique_id = f"{group_id}_surplus_hourly_analysis"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, group_id)})
+
+    @property
+    def available(self) -> bool:
+        return PRAGUE_TZ is not None and bool(self.coordinator._hours)
+
+    @property
+    def native_value(self) -> str | None:
+        end = max(self.coordinator._hours, default=None)
+        if end is None or PRAGUE_TZ is None:
+            return None
+        return end.astimezone(PRAGUE_TZ).date().isoformat()
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        """Předá kWh na vzorek a počet skutečných hodin pro každou buňku."""
+        end = self.native_value
+        if end is None or PRAGUE_TZ is None:
+            return {}
+        last_day = date.fromisoformat(end)
+        attributes = {"data_end": end}
+        month_start = last_day.replace(day=1)
+        summary = daily_surplus_summary(
+            row for day, row in self.coordinator._history_days.items()
+            if month_start <= day <= last_day
+        )
+        attributes["daily_summary"] = {
+            **{key: float(value) if isinstance(value, Decimal) else value
+               for key, value in summary.items()},
+            "expected_days": (last_day - month_start).days + 1,
+        }
+        # Modelová výkupní hodnota nevyužitých přetoků. Vyžaduje úplné
+        # měření i sazbu pro každý zahrnutý den, včetně výslovné nuly.
+        export = configured_schedule(self.coordinator.config_entry.options, "group", "export")
+        daily = [
+            row for day, row in self.coordinator._history_days.items()
+            if month_start <= day <= last_day and row.complete
+        ]
+        rates = [export.price_on(row.day) for row in daily]
+        if len(daily) == attributes["daily_summary"]["expected_days"] and all(
+            rate is not None for rate in rates
+        ):
+            attributes["daily_summary"]["unused_export_value"] = float(sum(
+                (row.unused_overflow * rate for row, rate in zip(daily, rates, strict=True)),
+                Decimal(0),
+            ))
+        # Stejný počet dnů od začátku měsíce usnadňuje srovnání
+        # průběžného měsíce. Skutečné pokrytí je uvedeno u obou stran.
+        comparable = {}
+        previous = month_start - timedelta(days=1)
+        previous_year = last_day.year - 1
+        for key, first, last_available in (
+            ("previous_month", previous.replace(day=1), previous),
+            ("previous_year", date(previous_year, last_day.month, 1),
+             date(previous_year, last_day.month, 1) + timedelta(days=last_day.day - 1)),
+        ):
+            final = min(first + timedelta(days=last_day.day - 1), last_available)
+            if final.month != first.month:
+                # 29. únor při srovnání s rokem bez přestupného dne.
+                final = final.replace(day=1) - timedelta(days=1)
+            compared = daily_surplus_summary(
+                row for day, row in self.coordinator._history_days.items()
+                if first <= day <= final
+            )
+            comparable[key] = {
+                **{name: float(value) if isinstance(value, Decimal) else value
+                   for name, value in compared.items()},
+                "expected_days": (final - first).days + 1,
+                "start": first.isoformat(), "end": final.isoformat(),
+            }
+        attributes["daily_comparison"] = comparable
+        ranges = {
+            "cells_7": (last_day - timedelta(days=6), last_day),
+            "cells": (last_day - timedelta(days=29), last_day),
+            "cells_90": (last_day - timedelta(days=89), last_day),
+            "cells_month": (month_start, last_day),
+            "cells_year": (last_day.replace(month=1, day=1), last_day),
+        }
+        if month_start > date.min:
+            previous_end = month_start - timedelta(days=1)
+            ranges["cells_previous_month"] = (previous_end.replace(day=1), previous_end)
+        custom = self.coordinator.config_entry.options.get("economics_efficiency_range")
+        if custom:
+            ranges["cells_custom"] = (
+                date.fromisoformat(custom["start"]), date.fromisoformat(custom["end"])
+            )
+        for key, (first_day, final_day) in ranges.items():
+            cells = hourly_surplus_cells(
+                self.coordinator._hours.values(), first_day, final_day, PRAGUE_TZ
+            )
+            attributes[f"{key}_start"] = first_day.isoformat()
+            attributes[f"{key}_end"] = final_day.isoformat()
+            attributes[key] = {
+                f"{weekday}_{hour}": {
+                    "unused_kwh": float(cell.unused / cell.sample_count),
+                    "shared_kwh": float(cell.shared / cell.sample_count),
+                    "overflow_kwh": float(cell.overflow / cell.sample_count),
+                    "consumption_kwh": float(cell.consumption / cell.sample_count),
+                    "utilization": None if cell.utilization is None else float(cell.utilization),
+                    "coverage": None if cell.coverage is None else float(cell.coverage),
+                    "samples": cell.sample_count,
+                    # Průnik součtů za hodinu je pouze horní odhad.
+                    "unused_with_grid_kwh": float(cell.coincidence / cell.sample_count),
+                }
+                for (weekday, hour), cell in cells.items()
+            }
+        return attributes
 
 
 async def _async_refresh_existing_entity_names(

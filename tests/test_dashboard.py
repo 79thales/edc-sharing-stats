@@ -57,6 +57,8 @@ class DashboardTests(unittest.TestCase):
     def test_registered_renamed_entities_and_real_edc_statistic_dates(self) -> None:
         text = json.dumps(self.build())
         self.assertIn("sensor.renamed_shared_today", text)
+        self.assertIn("sensor.renamed_economic_group_benefit", text)
+        self.assertIn("sensor.renamed_surplus_hourly_analysis", text)
         self.assertIn("edc_sharing:example_shared_daily", text)
         self.assertNotIn('"stat_types": ["state"]', text)
         self.assertNotIn("dvorak", text.lower())
@@ -140,7 +142,7 @@ class DashboardTests(unittest.TestCase):
         config = self.build(targets=[target], include_energy=True)
         self.assertEqual(
             [view["path"] for view in config["views"]],
-            ["overview", "details", "hourly-date"],
+            ["overview", "details", "hourly-date", "efficiency", "economics"],
         )
         details_text = json.dumps(config["views"][1])
         selected = config["views"][2]

@@ -10,7 +10,8 @@ from typing import Any
 
 from .calculation import TargetDailySharing
 from .const import CONF_ENERGY_TARGETS, DOMAIN
-from .ean_settings import target_sale_price
+from .ean_settings import configured_ean_settings
+from .economics import configured_schedule, sale_price_on
 
 
 def energy_targets(options: Mapping[str, Any]) -> tuple[str, ...]:
@@ -45,28 +46,39 @@ def daily_energy_values(
     options: Mapping[str, Any],
     fallback_price: Decimal,
     today: date,
-) -> dict[date, tuple[Decimal, Decimal]]:
-    """Use cached aggregates and only dates present for every selected target."""
+) -> dict[date, tuple[Decimal, Decimal | None]]:
+    """Ocení každý úplný den podle ceníku platného v Praze v den EDC.
+
+    Chybějící cena ponechá kWh dostupné, ale nedovolí vydávat chybějící Kč
+    za nulu. Importér pak odloží přepočet celé kumulativní řady Kč.
+    """
     if not targets or any(not rows.get(ean) for ean in targets):
         return {}
     days = set.intersection(*(set(rows[ean]) for ean in targets))
+    legacy = configured_ean_settings(options)
+    group = configured_schedule(options, "group", "sale", fallback_price)
+    schedules = {
+        ean: configured_schedule(options, ean, "sale", legacy.get(ean, {}).get("price"))
+        for ean in targets
+    }
     result = {}
     for day in sorted(days):
         if day >= today:
+            continue
+        if any(not rows[ean][day].complete for ean in targets):
             continue
         values = [rows[ean][day].shared for ean in targets]
         if any(not value.is_finite() or value < 0 for value in values):
             continue
         energy = sum(values, Decimal(0))
-        revenue = sum(
-            (
-                rows[ean][day].shared * target_sale_price(ean, options, fallback_price)
-                for ean in targets
-            ),
-            Decimal(0),
-        )
-        if revenue.is_finite() and revenue >= 0:
-            result[day] = energy, revenue
+        prices = [sale_price_on(day, group, schedules[ean]) for ean in targets]
+        revenue = None
+        if all(price is not None and price.is_finite() and price >= 0 for price in prices):
+            revenue = sum(
+                (value * price for value, price in zip(values, prices, strict=True)),
+                Decimal(0),
+            )
+        result[day] = energy, revenue
     return result
 
 

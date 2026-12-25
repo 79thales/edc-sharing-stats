@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import EdcApiClient, EdcApiError, EdcAuthenticationError
 from .calculation import (
+    PRAGUE_TZ,
     DailySharing,
     EanInfo,
     HourlySharing,
@@ -48,6 +49,7 @@ from .const import (
     DOMAIN,
 )
 from .ean_settings import ean_name, target_sale_price
+from .economics import CONF_ECONOMICS
 from .energy import energy_targets
 from .history import (
     async_import_daily_history,
@@ -1350,8 +1352,10 @@ class EdcSharingCoordinator(DataUpdateCoordinator[SharingStatistics]):
         price = Decimal(str(self.config_entry.options.get(
             CONF_SALE_PRICE, self.config_entry.data.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE)
         )))
+        local_tz = PRAGUE_TZ or now.tzinfo or dt_util.get_default_time_zone()
+        today = now.astimezone(local_tz).date()
         signature = (
-            selected, now.date(), price,
+            selected, today, price, self.config_entry.options.get(CONF_ECONOMICS),
             tuple((ean, target_sale_price(ean, self.config_entry.options, price),
                    ean_name(ean, self.config_entry.options),
                    tuple(sorted(self._history_target_days.get(ean, {}).items())))
@@ -1367,8 +1371,8 @@ class EdcSharingCoordinator(DataUpdateCoordinator[SharingStatistics]):
                 target_days=self._history_target_days,
                 options=self.config_entry.options,
                 sale_price=price,
-                today=now.date(),
-                local_tz=now.tzinfo or dt_util.get_default_time_zone(),
+                today=today,
+                local_tz=local_tz,
             )
         except HomeAssistantError:
             _LOGGER.warning("Could not queue EDC Energy statistics")

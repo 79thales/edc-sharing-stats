@@ -95,6 +95,21 @@ class BillingTest(unittest.TestCase):
         self.assertEqual("60.00", self.preview()["balance"]["remaining"])
         self.assertEqual([], self.ledger.state["payments"])
 
+    def test_dated_price_changes_only_new_charges(self):
+        original = self.issue(1, 1)
+        self.pay(original, "20.00")
+        quote = self.preview(options={"sale_price": 2, "economics_schedules_v1": {
+            "group": {"sale": "2026-01-01;2026-01-01;9\n2026-01-02;;3"},
+        }})
+        self.assertEqual("80.00", quote["balance"]["total"])
+        self.assertEqual("60.00", quote["balance"]["remaining"])
+        stored = self.ledger.document(original["id"])["charges"]
+        self.assertEqual(Decimal(20), Decimal(next(iter(stored.values()))["amount"]))
+        difference = billing.compare_issued_prices(stored, {"sale_price": 2, "economics_schedules_v1": {
+            "group": {"sale": "2026-01-01;;9"},
+        }})
+        self.assertEqual(Decimal(70), Decimal(difference[0]["difference_czk"]))
+
     def test_repeated_issue_is_one_document_and_one_set_of_charges(self):
         first = self.issue()
         second = self.issue(request_id="issue-b")

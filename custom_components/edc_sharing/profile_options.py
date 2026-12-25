@@ -10,11 +10,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 
-from .profile_overview import delivery_label, format_overview
+from .const import CONF_PAYMENT_ACCOUNT_NUMBER, CONF_PAYMENT_BANK_CODE
 from .ean_settings import ean_location, ean_name
 from .payment import PaymentConfigurationError, parse_czech_account
-from .const import CONF_PAYMENT_ACCOUNT_NUMBER, CONF_PAYMENT_BANK_CODE
-
+from .profile_overview import delivery_label, format_overview
 from .report_profiles import (
     CONF_REPORT_PROFILES,
     PERIODS,
@@ -65,6 +64,7 @@ def profile_schema(
         "only_new": selector.BooleanSelector(),
         "energy": selector.BooleanSelector(),
         "finance": selector.BooleanSelector(),
+        "economics": selector.BooleanSelector(),
         "group_finance_mode": _select(("group_price", "ean_prices")),
         "payment_qr": selector.BooleanSelector(),
         "target_daily_mode": _select(("group_day", "per_ean_day")),

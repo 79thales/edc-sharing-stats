@@ -29,6 +29,11 @@ GROUP_KEYS = (
     "coverage_month",
     "production_profit_month",
     "sale_price",
+    "economic_sharing_value",
+    "economic_producer_benefit",
+    "economic_recipient_savings",
+    "economic_group_benefit",
+    "surplus_hourly_analysis",
     "surplus_utilization_latest_available_day",
     "surplus_utilization_this_week",
     "surplus_utilization_this_month",
@@ -50,6 +55,10 @@ TARGET_KEYS = (
     "sharing_coverage_this_month",
     "revenue_this_month",
     "sale_price",
+    "economic_sharing_cost",
+    "economic_purchase_value",
+    "economic_savings",
+    "economic_savings_percentage",
 )
 # Klíče náhledu jsou prezentační názvy. Registr senzoru používá skutečné
 # description.key; peníze a cenu proto překládáme výslovně, podle unique_id.
@@ -524,6 +533,133 @@ def build_dashboard(
             ]
         )
     )
+    # Použije registrované entity i po jejich přejmenování. Chybějící
+    # entity starších instalací tuto sekci v náhledu nevytvoří.
+    economic_tiles = tiles(entities, (
+        ("economic_sharing_value", "Hodnota sdílení", "Sharing value", "mdi:cash", "blue"),
+        ("economic_producer_benefit", "Přínos sdílejících", "Producer benefit", "mdi:solar-power", "green"),
+        ("economic_recipient_savings", "Úspory příjemců", "Recipient savings", "mdi:home-lightning-bolt", "green"),
+        ("economic_group_benefit", "Přínos skupiny", "Group benefit", "mdi:cash-multiple", "blue"),
+    ))
+    if economic_tiles:
+        sections.append(section([
+            heading("Ekonomika dostupného měsíce EDC", "Economics for the available EDC month", "mdi:cash"),
+            *grid(economic_tiles),
+        ]))
+    analysis_sections = []
+    if entity := entities.get("surplus_hourly_analysis"):
+        # Čtyři šestihodinové tabulky jsou čitelné i na mobilu. Barva
+        # odpovídá průměrným kWh za skutečnou hodinu v daném dni týdne.
+        days = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"] if language == "cs" else [
+            "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun",
+        ]
+        label = ("Průměrný nevyužitý přetok v kWh" if language == "cs"
+                 else "Average unused surplus in kWh")
+        def surplus_map(attribute: str, metric: str = "unused_kwh") -> dict:
+            """Vykreslí stejnou matici z vybraného časového rozsahu."""
+            title = text("Počet vzorků je v závorce", "Sample count in parentheses")
+            metric_label = {
+                "unused_kwh": label,
+                "shared_kwh": text("Průměrná sdílená energie v kWh", "Average shared energy in kWh"),
+                "overflow_kwh": text("Průměrný přetok v kWh", "Average surplus in kWh"),
+                "consumption_kwh": text("Průměrná spotřeba v kWh", "Average consumption in kWh"),
+                "utilization": text("Využití přetoků v procentech", "Surplus utilization in percent"),
+                "coverage": text("Pokrytí spotřeby v procentech", "Consumption coverage in percent"),
+                "unused_with_grid_kwh": text("Horní odhad potenciálu v kWh za hodinu", "Hourly potential upper bound in kWh"),
+            }[metric]
+            low, high = (25, 75) if metric in {"utilization", "coverage"} else (1, 3)
+            # Šablona pracuje po šestihodinových úsecích a zobrazí jen
+            # buňky s platnými vzorky. ID je ověřené registrem integrace.
+            return {
+                "type": "markdown", "entity_id": [entity],
+                "content": (
+                    f"{{% set cells = state_attr('{entity}', '{attribute}') or {{}} %}}\n"
+                    f"{{% set metric = '{metric}' %}}{{% set low = {low} %}}{{% set high = {high} %}}\n"
+                    f"**{metric_label}** ({title})\n\n"
+                    f"{{{{ state_attr('{entity}', '{attribute}_start') or '—' }}}}"
+                    f" – {{{{ state_attr('{entity}', '{attribute}_end') or '—' }}}}\n\n"
+                    f"⬜ 0 · 🟩 < {low} · 🟨 < {high} · 🟥 ≥ {high} · —\n" + table
+                ),
+            }
+
+        table = (
+            f"\n{{% set days = {json.dumps(days, ensure_ascii=False)} %}}"
+            "{% for start in range(0, 24, 6) %}\n\n"
+            "| |{% for h in range(start, start + 6) %}{{ '%02d' | format(h) }}|{% endfor %}\n"
+            "|---|---|---|---|---|---|---|\n"
+            "{% for day in days %}{% set index = loop.index0 %}|{{ day }}|"
+            "{% for h in range(start, start + 6) %}{% set cell = cells.get(index ~ '_' ~ h) %}"
+            "{% if cell and cell.get(metric) is number %}{% set v = cell.get(metric) %}"
+            "{{ '⬜' if v == 0 else '🟩' if v < low else '🟨' if v < high else '🟥' }}"
+            " {{ v | round(2) }} ({{ cell.samples }}){% else %}—{% endif %}|{% endfor %}\n"
+            "{% endfor %}{% endfor %}"
+        )
+        if include_details:
+            sections.append(section([{
+                "type": "button", "name": text("Efektivita sdílení", "Sharing efficiency"),
+                "icon": "mdi:chart-box-outline",
+                "tap_action": {"action": "navigate", "navigation_path": f"/{url_path}/efficiency"},
+            }]))
+            daily = text(
+                "Denní souhrn dostupného měsíce", "Daily summary for the available month"
+            )
+            metrics = (
+                ("shared_kwh", text("Nasdíleno", "Shared"), "kWh"),
+                ("surplus_kwh", text("Přetok", "Surplus"), "kWh"),
+                ("unused_kwh", text("Nevyužitý přetok", "Unused surplus"), "kWh"),
+                ("unused_export_value", text("Modelová výkupní hodnota přetoku", "Modelled value at export rates"), "CZK"),
+                ("utilization", text("Využití přetoků", "Surplus utilization"), "%"),
+                ("coverage", text("Pokrytí spotřeby", "Consumption coverage"), "%"),
+                ("average_shared_kwh", text("Průměr na platný den", "Average per verified day"), "kWh"),
+                ("best_day", text("Nejvyšší sdílení", "Most sharing"), ""),
+                ("lowest_day", text("Nejnižší sdílení", "Least sharing"), ""),
+            )
+            summary_md = f"{{% set summary = state_attr('{entity}', 'daily_summary') or {{}} %}}\n"
+            for key, name, unit in metrics:
+                summary_md += (
+                    f"- {name} {{{{ summary.get('{key}') | round(2) "
+                    f"if summary.get('{key}') is number else summary.get('{key}') or '—' }}}} {unit}\n"
+                )
+            verified = text("Ověřené dny", "Verified days")
+            summary_md += (
+                f"- {verified} {{{{ summary.get('verified_days', 0) }}}}"
+                " / {{ summary.get('expected_days', '—') }}"
+            )
+            summary_md += f"\n\n{{% set compare = state_attr('{entity}', 'daily_comparison') or {{}} %}}\n"
+            for key, cs, en in (
+                ("previous_month", "Předchozí měsíc", "Previous month"),
+                ("previous_year", "Stejný měsíc loni", "Same month last year"),
+            ):
+                summary_md += (
+                    f"{{% set p = compare.get('{key}', {{}}) %}}"
+                    f"- {text(cs, en)} "
+                    "{{ p.shared_kwh | round(2) if p.shared_kwh is number else '—' }} kWh "
+                    "({{ p.get('verified_days', 0) }}/{{ p.get('expected_days', '—') }})\n"
+                )
+            analysis_sections = [
+                section([heading(cs, en, "mdi:calendar"), surplus_map(attribute)])
+                for cs, en, attribute in (
+                    ("7 dní", "7 days", "cells_7"),
+                    ("30 dní", "30 days", "cells"),
+                    ("90 dní", "90 days", "cells_90"),
+                    ("Dostupný měsíc", "Available month", "cells_month"),
+                    ("Předchozí měsíc", "Previous month", "cells_previous_month"),
+                    ("Dostupný rok", "Available year", "cells_year"),
+                    ("Vlastní období", "Custom period", "cells_custom"),
+                )
+            ]
+            analysis_sections.append(section([heading(daily, daily, "mdi:calendar-month"), {
+                "type": "markdown", "entity_id": [entity], "content": summary_md,
+            }]))
+            trends = graph("daily", 90, "Vývoj sdílení a přetoků", "Sharing and surplus trend",
+                           ("shared", "unused", "grid"))
+            if trends:
+                analysis_sections.append(section(trends))
+            for metric in ("shared_kwh", "overflow_kwh", "consumption_kwh",
+                           "utilization", "coverage", "unused_with_grid_kwh"):
+                analysis_sections.append(section([surplus_map("cells", metric)]))
+        else:
+            sections.append(section([surplus_map("cells")]))
     if include_energy:
         collection_key = "energy_edc_" + url_path.replace("-", "_")
         sections.append(
@@ -874,4 +1010,54 @@ def build_dashboard(
                     ],
                 }
             )
+    if analysis_sections:
+        views.append({
+            "title": text("Efektivita", "Efficiency"), "path": "efficiency",
+            "subview": True, "back_path": f"/{url_path}/overview",
+            "type": "sections", "max_columns": 4, "sections": analysis_sections,
+        })
+    if include_details and economic_tiles:
+        # Souhrn skupiny je stejný jako na hlavní stránce. Každé odběrné
+        # místo používá pouze vlastní registrované entity.
+        overview["sections"].append(section([{
+            "type": "button", "name": text("Ekonomika sdílení", "Sharing economics"),
+            "icon": "mdi:cash-multiple",
+            "tap_action": {"action": "navigate", "navigation_path": f"/{url_path}/economics"},
+        }]))
+        breakdown = []
+        if source := entities.get("economic_group_benefit"):
+            comparison = text("Přínos skupiny podle období", "Group benefit by period")
+            body = (
+                f"{{% set periods = state_attr('{source}', 'periods') or {{}} %}}\n"
+                f"**{comparison}**\n\n"
+            )
+            for key, cs, en in (
+                ("latest_day", "Poslední den", "Latest day"),
+                ("previous_month", "Předchozí měsíc", "Previous month"),
+                ("year_to_date", "Dostupný rok", "Available year"),
+                ("retained_history", "Uložená historie", "Retained history"),
+            ):
+                body += (
+                    f"{{% set p = periods.get('{key}', {{}}) %}}"
+                    f"- {text(cs, en)} {{{{ p.value | round(2) if p.value is number else '—' }}}} CZK "
+                    "{{ p.get('verified_days', '—') }}/{{ p.get('expected_days', '—') }}\n"
+                )
+            breakdown.append(section([{"type": "markdown", "entity_id": [source], "content": body}]))
+        for target in targets:
+            own = [
+                target.entities[key] for key in (
+                    "economic_sharing_cost", "economic_purchase_value",
+                    "economic_savings", "economic_savings_percentage",
+                ) if key in target.entities
+            ]
+            if own:
+                breakdown.append(section([{
+                    "type": "entities", "title": target.name,
+                    "show_header_toggle": False, "entities": own,
+                }]))
+        views.append({
+            "title": text("Ekonomika", "Economics"), "path": "economics",
+            "subview": True, "back_path": f"/{url_path}/overview", "type": "sections",
+            "max_columns": 4, "sections": [section(economic_tiles), *breakdown],
+        })
     return {"title": title.strip(), "views": views}

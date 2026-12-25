@@ -26,7 +26,19 @@ from .const import (
     CONF_SSE_NAME,
     DEFAULT_SALE_PRICE,
 )
-from .ean_settings import ean_location, ean_name, target_sale_price
+from .ean_settings import (
+    configured_ean_settings,
+    ean_location,
+    ean_name,
+    target_sale_price,
+)
+from .economics import (
+    CONF_ECONOMICS,
+    configured_schedule,
+    recipient_period,
+    sharing_value,
+    summarize_period,
+)
 from .payment import (
     CzechBankAccount,
     PaymentRequest,
@@ -63,6 +75,53 @@ class ProfileRenderer(EdcReportManager):
     @property
     def use_czech(self) -> bool:
         return self.profile["language"] == "cs"
+
+    def _dated_value(self, days, fallback, ean=None):
+        """Při ceníku ocení dostupné dny. Chybějící cena zablokuje výzvu."""
+        options = self.entry.options
+        group = configured_schedule(options, "group", "sale", fallback)
+        if ean is None:
+            return sharing_value(days, group)
+        legacy = configured_ean_settings(options).get(ean, {}).get("price")
+        return sharing_value(days, group, configured_schedule(options, ean, "sale", legacy))
+
+    def _recipient_economics(self, ean, days, expected):
+        """Přidá úsporu jen pro vybraný EAN s úplným obdobím a oběma cenami."""
+        if (not self.profile.get("economics") or not days
+                or len({row.day for row in days if row.complete}) != expected):
+            return None
+        options = self.entry.options
+        fallback = Decimal(str(options.get(
+            CONF_SALE_PRICE, self.entry.data.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE)
+        )))
+        values, _ = recipient_period(
+            {row.day: row for row in days}, options, ean, fallback,
+            configured_ean_settings(options).get(ean, {}).get("price"),
+            min(row.day for row in days), max(row.day for row in days),
+        )
+        return values.get("economic_savings")
+
+    def _group_economics(self, days, start, end):
+        """Připojí celoskupinové srovnání jen k finančnímu reportu skupiny."""
+        options = self.entry.options
+        if (not options.get(CONF_ECONOMICS) or not days
+                or not self.profile["finance"] or not self.profile.get("economics")):
+            return {}
+        existing = getattr(self.coordinator, "target_days_for_range", None)
+        if existing is None:
+            return {}
+        targets = existing(start, end)
+        prices = configured_ean_settings(options)
+        group_price = Decimal(str(options.get(
+            CONF_SALE_PRICE, self.entry.data.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE)
+        )))
+        values, _ = summarize_period(
+            {row.day: row for row in days},
+            {ean: {row.day: row for row in records} for ean, records in targets.items()},
+            options, group_price, lambda ean: prices.get(ean, {}).get("price"),
+            start, end - timedelta(days=1),
+        )
+        return values
 
     async def _async_report_days(self, period: ReportPeriod) -> tuple:
         if period == ReportPeriod.DAILY:
@@ -294,6 +353,15 @@ class ProfileRenderer(EdcReportManager):
                 self.profile["language"],
                 self.profile["energy"],
                 self.profile["finance"],
+                self.entry.options.get(CONF_ECONOMICS) if self.profile["finance"] else None,
+                tuple(
+                    self._recipient_economics(
+                        ean, all_rows.get(ean, ()),
+                        1 if period == ReportPeriod.DAILY and self.profile.get("target_daily_mode") == "per_ean_day"
+                        else (end - start).days,
+                    )
+                    for ean in selected_eans
+                ) if self.profile["finance"] else (),
                 self.profile.get("payment_qr", False),
                 self.profile["ean_mode"],
                 self.entry.data[CONF_SSE_ID],
@@ -366,15 +434,30 @@ class ProfileRenderer(EdcReportManager):
                             f"{'Hodnota sdílení' if cs else 'Sharing value'}: {summary.revenue:.2f} CZK",
                         )
                     )
-                    if request := self._payment_request(
+                    amount = summary.revenue
+                    if self.entry.options.get(CONF_ECONOMICS):
+                        default = Decimal(str(self.entry.options.get(
+                            CONF_SALE_PRICE, self.entry.data.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE)
+                        )))
+                        amount = self._dated_value(days, default, ean)
+                        # Nahradí dvojici jednorázová cena/hodnota jediným součtem
+                        # podle sazebníku, i když se sazba uvnitř období měnila.
+                        del lines[-2:]
+                        label = "Hodnota podle ceníku" if cs else "Value at dated prices"
+                        lines.append(f"{label}: {amount:.2f} CZK" if amount is not None else f"{label}: —")
+                    savings = self._recipient_economics(ean, days, expected)
+                    if savings is not None:
+                        label = "Úspora proti nákupu podle ceníku" if cs else "Savings versus purchase at configured prices"
+                        lines.append(f"{label}: {savings:.2f} CZK")
+                    if amount is not None and (request := self._payment_request(
                         period,
                         start,
                         end,
                         days,
-                        summary.revenue,
+                        amount,
                         target_name=payment_target_name,
                         target_ean=payment_target_ean,
-                    ):
+                    )):
                         lines.extend(self._payment_lines(request))
                         payments.append(request)
             reports.append((title, "\n".join(lines)))
@@ -405,7 +488,7 @@ class ProfileRenderer(EdcReportManager):
         dates = {row.day for row in days}
         cs = self.use_czech
         lines = ["Rozpis podle odběrných míst:" if cs else "Breakdown by supply point:"]
-        total = Decimal("0")
+        total = Decimal(0)
         by_day = {}
         evidence = []
         for ean, rows in sorted(all_rows.items()):
@@ -418,12 +501,23 @@ class ProfileRenderer(EdcReportManager):
             location = ean_location(ean, self.entry.options)
             if location:
                 name += f" — {location}"
-            lines.append(f"{name}: {summary.shared:.2f} kWh × {price:.2f} CZK/kWh = {summary.revenue:.2f} CZK")
-            total += summary.revenue
+            amount = summary.revenue
+            if self.entry.options.get(CONF_ECONOMICS):
+                amount = self._dated_value(rows, default_price, ean)
+                lines.append(
+                    f"{name}: {summary.shared:.2f} kWh = {amount:.2f} CZK"
+                    if amount is not None else f"{name}: {summary.shared:.2f} kWh = —"
+                )
+            else:
+                lines.append(f"{name}: {summary.shared:.2f} kWh × {price:.2f} CZK/kWh = {amount:.2f} CZK")
+            if amount is None:
+                evidence.append((ean, rows, None, name))
+                continue
+            total += amount
             for row in rows:
-                by_day[row.day] = by_day.get(row.day, Decimal("0")) + row.shared
-            evidence.append((ean, rows, price, name))
-        complete = bool(days) and all(
+                by_day[row.day] = by_day.get(row.day, Decimal(0)) + row.shared
+            evidence.append((ean, rows, amount, name))
+        complete = bool(days) and all(record[2] is not None for record in evidence) and all(
             row.day in by_day and abs(by_day[row.day] - row.shared) <= Decimal("0.000001")
             for row in days
         )
@@ -452,6 +546,7 @@ class ProfileRenderer(EdcReportManager):
             finance_evidence = None
             if self.profile["finance"] and self.profile.get("group_finance_mode") == "ean_prices":
                 ean_finance, finance_evidence = await self._group_ean_finance(period, days)
+            dated_economics = self._group_economics(days, start, end)
             # Base change detection on data, not the moving end date of a
             # current-period heading. Revised EDC values still trigger sending.
             content_key = (
@@ -459,6 +554,8 @@ class ProfileRenderer(EdcReportManager):
                 start,
                 days,
                 finance_evidence,
+                dated_economics,
+                self.entry.options.get(CONF_ECONOMICS) if self.profile["finance"] else None,
                 self.profile["language"],
                 self.profile["energy"],
                 self.profile["finance"],
@@ -526,6 +623,19 @@ class ProfileRenderer(EdcReportManager):
                     lines.append(
                         f"{'Pokrytí sdílením' if cs else 'Sharing coverage'}: {summary.coverage:.1f} %"
                     )
+                for key, label_cs, label_en in (
+                    ("economic_alternative_export", "Alternativní hodnota výkupu", "Alternative export value"),
+                    ("economic_producer_benefit", "Přínos sdílejících proti výkupu", "Producer benefit versus export"),
+                    ("economic_recipient_savings", "Úspory příjemců proti nákupu", "Recipient savings versus purchase"),
+                    ("economic_group_benefit", "Ekonomický přínos skupiny", "Group economic benefit"),
+                ):
+                    if (value := dated_economics.get(key)) is not None:
+                        lines.append(f"{label_cs if cs else label_en}: {value:.2f} CZK")
+                if self.profile.get("economics") and self.profile["finance"] and not dated_economics:
+                    lines.append(
+                        "Ekonomické srovnání vyžaduje úplná data a platné ceny."
+                        if cs else "Economic comparison requires complete data and valid prices."
+                    )
                 if ean_finance is not None:
                     lines.extend(ean_finance)
                     _evidence, complete, total = finance_evidence
@@ -549,15 +659,21 @@ class ProfileRenderer(EdcReportManager):
                             f"{'Hodnota sdílení' if cs else 'Sharing value'}: {summary.revenue:.2f} CZK",
                         )
                     )
-                    if request := self._payment_request(
+                    amount = summary.revenue
+                    if self.entry.options.get(CONF_ECONOMICS):
+                        amount = self._dated_value(days, price)
+                        del lines[-2:]
+                        label = "Hodnota podle ceníku" if cs else "Value at dated prices"
+                        lines.append(f"{label}: {amount:.2f} CZK" if amount is not None else f"{label}: —")
+                    if amount is not None and (request := self._payment_request(
                         period,
                         start,
                         end,
                         days,
-                        summary.revenue,
+                        amount,
                         target_name=group_payment_name,
                         target_ean=group_payment_ean,
-                    ):
+                    )):
                         lines.extend(self._payment_lines(request))
                         payments.append(request)
                 if self.profile["ean_mode"] != "hidden":
@@ -681,8 +797,7 @@ class ProfileReportManager:
                     f"<p><strong>{payment_label}: {request.amount:.2f} CZK</strong><br>",
                     f"{account_label}: {escape(request.account.domestic)}<br>",
                     f"{message_label}: {escape(request.message)}</p>",
-                    f'<img src="{image}" '
-                    f'alt="QR payment {index}">',
+                    (f'<img src="{image}" ' f'alt="QR payment {index}">'),
                 )
             )
         sections.append("</body></html>")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -14,6 +15,7 @@ from homeassistant.helpers import selector
 
 from .api import EdcApiError, EdcAuthenticationError
 from .billing import PANEL_PATH as BILLING_PANEL_PATH
+from .calculation import PRAGUE_TZ
 from .connection import async_get_api_client
 from .const import (
     CONF_DAILY_REPORT,
@@ -40,6 +42,14 @@ from .const import (
 )
 from .dashboard import PANEL_PATH
 from .ean_settings import configured_ean_settings, ean_location, ean_name
+from .economics import (
+    CONF_ECONOMICS,
+    CONF_ECONOMICS_BASELINE,
+    configured_schedule,
+    parse_schedule,
+    price_impact,
+    schedule_text,
+)
 from .payment import PaymentConfigurationError, parse_czech_account
 from .profile_options import ProfileOptionsMixin
 from .report_profiles import CONF_REPORT_PROFILES
@@ -48,7 +58,7 @@ from .report_profiles import CONF_REPORT_PROFILES
 class EdcSharingConfigFlow(ConfigFlow, domain=DOMAIN):
     """Configure an EDC account and sharing group."""
 
-    VERSION = 2
+    VERSION = 3
 
     def __init__(self) -> None:
         self._credentials: dict[str, Any] = {}
@@ -188,7 +198,153 @@ class EdcSharingOptionsFlow(ProfileOptionsMixin, OptionsFlow):
     ) -> ConfigFlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["general", "ean_settings", "energy_settings", "payment_settings", "profiles", "dashboard", "billing"],
+            menu_options=["general", "ean_settings", "energy_settings", "economics", "efficiency_range", "payment_settings", "profiles", "dashboard", "billing"],
+        )
+
+    async def async_step_efficiency_range(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Volitelný místní rozsah grafu, uložený bez změny zdrojových měření."""
+        key = "economics_efficiency_range"
+        options = dict(self._entry.options)
+        current = options.get(key, {})
+        errors = {}
+        if user_input is not None:
+            current = user_input
+            start, end = current.get("start"), current.get("end")
+            if not start and not end:
+                options.pop(key, None)
+                return self.async_create_entry(data=options)
+            try:
+                valid = bool(start and end and date.fromisoformat(start) <= date.fromisoformat(end))
+            except (TypeError, ValueError):
+                valid = False
+            if valid:
+                options[key] = {"start": start, "end": end}
+                return self.async_create_entry(data=options)
+            errors["base"] = "invalid_efficiency_range"
+        return self.async_show_form(
+            step_id="efficiency_range",
+            data_schema=vol.Schema({
+                (vol.Optional(field, default=current[field]) if current.get(field)
+                 else vol.Optional(field)): selector.DateSelector()
+                for field in ("start", "end")
+            }),
+            errors=errors,
+        )
+
+    async def async_step_economics(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Vybere skupinu nebo příjemce a oddělí jejich ceníky."""
+        known = {item.ean for item in self._known_eans() if item.role == "target"}
+        saved = self._entry.options.get(CONF_ECONOMICS, {})
+        known.update(set(saved) - {"group"})
+        coordinator = getattr(getattr(self._entry, "runtime_data", None), "coordinator", None)
+        known.update(getattr(coordinator, "_history_target_days", {}))
+        czech = (self.hass.config.language or "en").startswith("cs")
+        if user_input is not None and user_input["scope"] in known | {"group"}:
+            self._economics_scope = user_input["scope"]
+            return await self.async_step_economics_prices()
+        return self.async_show_form(
+            step_id="economics",
+            data_schema=vol.Schema({
+                vol.Required("scope", default="group"): vol.In(
+                    {"group": "Celá skupina" if czech else "Whole group", **{
+                        ean: ean_name(ean, self._entry.options) for ean in sorted(known)
+                    }}
+                )
+            }),
+        )
+
+    async def async_step_economics_prices(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Validuje celý ceník před zápisem, aby se neuložila dílčí změna."""
+        scope = self._economics_scope
+        options = dict(self._entry.options)
+        schedules = dict(options.get(CONF_ECONOMICS, {}))
+        existing = schedules.get(scope, {})
+        kinds = ("sale", "export") if scope == "group" else ("sale", "purchase")
+        fallback = Decimal(str(options.get(
+            CONF_SALE_PRICE, self._entry.data.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE)
+        )))
+        ean_settings = configured_ean_settings(options)
+        errors = {}
+        if user_input is not None:
+            try:
+                updated = {
+                    kind: schedule_text(parse_schedule(
+                        user_input.get(kind, ""), allow_negative=kind == "export"
+                    ))
+                    for kind in kinds
+                }
+            except ValueError:
+                errors["base"] = "invalid_economics_schedule"
+            else:
+                if saved_prices := {kind: value for kind, value in updated.items() if value}:
+                    schedules[scope] = saved_prices
+                else:
+                    schedules.pop(scope, None)
+                candidate = dict(options)
+                if schedules:
+                    candidate[CONF_ECONOMICS] = schedules
+                else:
+                    candidate.pop(CONF_ECONOMICS, None)
+                coordinator = getattr(getattr(self._entry, "runtime_data", None), "coordinator", None)
+                rows = getattr(coordinator, "_history_target_days", {})
+                if scope != "group":
+                    rows = {scope: rows.get(scope, {})}
+                checked = price_impact(
+                    rows, options, candidate, fallback,
+                    {ean: fields.get("price") for ean, fields in ean_settings.items()},
+                    datetime.now(PRAGUE_TZ).date(),
+                )
+                if checked[3]:
+                    errors["base"] = "economics_price_gap"
+                else:
+                    self._economics_preview = (options, candidate, checked)
+                    return await self.async_step_economics_preview()
+        if user_input is None:
+            legacy = (
+                fallback
+                if scope == "group"
+                else ean_settings.get(scope, {}).get("price")
+            )
+            values = {
+                **existing,
+                "sale": schedule_text(configured_schedule(options, scope, "sale", legacy)),
+            }
+        else:
+            values = user_input
+        return self.async_show_form(
+            step_id="economics_prices",
+            data_schema=vol.Schema({
+                **{
+                    vol.Optional(kind, default=values.get(kind, "")):
+                        selector.TextSelector(selector.TextSelectorConfig(multiline=True))
+                    for kind in kinds
+                },
+            }),
+            errors=errors,
+        )
+
+    async def async_step_economics_preview(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Zápis až po potvrzení přesné verze voleb použitých v náhledu."""
+        before, candidate, (changed, missing, difference, _) = self._economics_preview
+        if user_input is not None:
+            if user_input.get("apply") and before == dict(self._entry.options):
+                return self.async_create_entry(data=candidate)
+            return await self.async_step_economics_prices()
+        return self.async_show_form(
+            step_id="economics_preview",
+            data_schema=vol.Schema({vol.Required("apply", default=False): bool}),
+            description_placeholders={
+                "changed": str(changed), "missing": str(missing),
+                "difference": f"{difference:.2f}",
+            },
         )
 
     async def async_step_billing(
@@ -506,6 +662,10 @@ class EdcSharingOptionsFlow(ProfileOptionsMixin, OptionsFlow):
                     # accidentally carry it over when the group is changed.
                     options.pop(CONF_PAYMENT_ACCOUNT_NUMBER, None)
                     options.pop(CONF_PAYMENT_BANK_CODE, None)
+                    # Ceny EANů a alternativy patří zvolené skupině.
+                    options.pop(CONF_ECONOMICS, None)
+                    options.pop(CONF_ECONOMICS_BASELINE, None)
+                    options.pop("economics_efficiency_range", None)
                 return self.async_create_entry(
                     data=options
                     | {

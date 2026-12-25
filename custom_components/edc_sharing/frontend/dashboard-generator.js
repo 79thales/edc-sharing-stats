@@ -229,6 +229,8 @@ class EdcSharingDashboardGenerator extends HTMLElement {
     if (this._busy) return;
     this._setBusy(true);
     this._invalidate();
+    // O volbě detailů rozhoduje serverový generátor. Stejná volba řídí
+    // Ekonomiku, Efektivitu, náhled, export YAML i zápis nového dashboardu.
     const request = {
       type: "edc_sharing/dashboard/preview", entry_id: this._get("group").value,
       title: this._get("title").value.trim(), url_path: this._get("path").value,

@@ -43,6 +43,8 @@
           "general": "General settings and original buttons",
           "ean_settings": "EAN details and prices",
           "energy_settings": "Sharing income in the Energy dashboard",
+          "economics": "Sharing economics",
+          "efficiency_range": "Custom surplus analysis period",
           "payment_settings": "QR payment account",
           "profiles": "Report profiles",
           "dashboard": "Generate dashboard",
@@ -98,6 +100,30 @@
           "use_group_price": "When enabled, this target EAN follows the existing group sale price.",
           "price": "Used only when the group sale price option is disabled."
         }
+      },
+      "economics": {
+        "title": "Sharing economics",
+        "data": {"scope": "Group or supply point"}
+      },
+      "economics_prices": {
+        "title": "Historical prices",
+        "description": "One line per period in YYYY-MM-DD;YYYY-MM-DD;price format. The end is inclusive. Leave it empty for an open-ended price. Confirmation may change past economic summaries.",
+        "data": {
+          "sale": "Sharing price (CZK/kWh)",
+          "export": "Alternative export price (CZK/kWh)",
+          "purchase": "Alternative purchase excluding fixed costs (CZK/kWh)",
+          "confirm": "Confirm possible recalculation of history"
+        }
+      },
+      "efficiency_range": {
+        "title": "Custom surplus analysis period",
+        "description": "Choose the first and last day. The map uses available hourly samples. Leave both fields empty to clear the selection.",
+        "data": {"start": "First day", "end": "Last day"}
+      },
+      "economics_preview": {
+        "title": "Price change preview",
+        "description": "Changed daily supply-point prices: {changed}. Missing a price in either schedule: {missing}. Difference across priced records: {difference} CZK. The preview uses complete stored daily data. Issued statements carry their own saved values.",
+        "data": {"apply": "Apply this change"}
       },
       "energy_settings": {
         "title": "Sharing income in the Energy dashboard",
@@ -160,6 +186,7 @@
           "only_new": "Send only when data changes",
           "energy": "Include energy and coverage",
           "finance": "Include price and sharing value",
+          "economics": "Include economic comparison using dated prices",
           "group_finance_mode": "Whole-group financial calculation",
           "payment_qr": "Include QR payment request",
           "target_daily_mode": "Target EAN daily report date",
@@ -206,6 +233,9 @@
       "report_failed": "The report could not be prepared or handed off to all recipients. Check EDC availability and SMTP settings.",
       "no_eans": "No EANs have been returned by EDC yet. Fetch EDC data and try again.",
       "invalid_ean_settings": "Enter a valid name, location and non-negative custom price.",
+      "invalid_economics_schedule": "Check the format, prices and overlapping periods.",
+      "economics_price_gap": "Keep a valid price for previously priced dates.",
+      "invalid_efficiency_range": "Enter both dates in chronological order.",
       "invalid_payment_settings": "Enter a valid Czech account number and four-digit bank code, or leave both fields empty to remove the QR payment account.",
       "payment_not_configured": "Configure a QR payment account for this sharing group before enabling QR payment in a report profile."
     },
@@ -242,6 +272,15 @@
       }
     },
     "sensor": {
+      "economic_sharing_cost": {"name": "Sharing cost for the available month"},
+      "economic_purchase_value": {"name": "Alternative purchase for the available month"},
+      "economic_savings": {"name": "Savings for the available month"},
+      "economic_savings_percentage": {"name": "Savings percentage for the available month"},
+      "surplus_hourly_analysis": {"name": "Hourly surplus analysis"},
+      "economic_sharing_value": {"name": "Sharing value for the available month"},
+      "economic_producer_benefit": {"name": "Producer benefit for the available month"},
+      "economic_recipient_savings": {"name": "Recipient savings for the available month"},
+      "economic_group_benefit": {"name": "Group benefit for the available month"},
       "shared_today": {
         "name": "Shared electricity – latest available day"
       },

@@ -35,6 +35,7 @@ const EDC_BILLING_TEXT = {
     previewTitle: "Náhled před vystavením", issue: "Potvrdit vystavení a uložit doklad", issueConfirm: "Potvrzuji rozsah a údaje. Vystavení doklad uloží, ale nic neodešle ani nepotvrdí úhradu.",
     routing: "Příjemci profilu", routingNote: "Všichni příjemci tohoto profilu dostanou stejný doklad se všemi uvedenými EANy. Pro oddělená vyúčtování používejte samostatné profily. Pozastavený profil lze ručně použít; jeho rozvrh se nezmění.",
     complete: "Všechny požadované denní součty jsou dostupné. Toto neověřuje každý interval uvnitř dne.", incomplete: "Chybějící nebo nekonzistentní denní data: konečné vystavení je zablokované. Nula a chybějící data nejsou totéž.",
+    priceDifference: "Orientační rozdíl podle ceníku na původních kWh",
     revisionRequired: "Podklady vyžadují revizi: aktuální kWh se liší od vystavených nebo ještě nebyla dokončena obnova historie. Původní částky a úhrady jsou zachované. Před novým vystavením či odesláním zkontrolujte rozdíly v dokladu; automatická oprava částek se neprovádí.",
     ambiguous: "Částečná úhrada zasahuje přes hranici tohoto období nebo výběru EANů. Její přiřazení nelze odhadnout; vystavení a QR jsou zablokované. Upravte ruční přiřazení úhrady.",
     noSmtp: "Profil nyní nemá všechny dostupné SMTP příjemce. Doklad lze uložit a tisknout, ale e-mail není dostupný.",
@@ -58,6 +59,7 @@ const EDC_BILLING_TEXT = {
     intro: "A private-person electricity-sharing settlement, not an automatically generated tax invoice. Issuing and sending do not confirm payment. Only manually confirmed receipts are deducted. Without confirmation, the actual payment status is unknown and the amount remains offered for payment.",
     draft: "Issue a settlement", recipient: "Customer / document recipient name", recipientAddress: "Customer address (optional)", period: "Period", month: "Previous calendar month", year: "Current year through available data", custom: "Custom range", start: "From (inclusive)", end: "To (inclusive)", due: "Due date", preview: "Check and preview",
     previewTitle: "Preview before issuing", issue: "Confirm issue and save document", issueConfirm: "I confirm the scope and details. Issuing saves the document but does not send it or confirm payment.", routing: "Profile recipients", routingNote: "Every recipient in this profile receives the same document with all listed EANs. Use separate profiles for private per-customer settlements. Paused profiles can be used manually without changing their schedule.",
+    priceDifference: "Price difference on the original kWh",
     revisionRequired: "Source data requires review: current kWh differs from issued data or history refresh is pending. Original amounts and receipts are preserved. Review differences before issuing or sending; amounts are not automatically corrected.",
     complete: "All requested daily totals are available. This does not verify every intraday interval.", incomplete: "Missing or inconsistent daily data blocks final issue. Missing data is not zero.", ambiguous: "A partial receipt extends beyond this period or EAN selection. Its allocation cannot be inferred; issue and QR are blocked. Review manual receipt allocation.", noSmtp: "Not all profile recipients are currently available SMTP entities. You can save and print the document, but email is unavailable.",
     history: "Settlement archive", empty: "No documents have been issued yet.", number: "Document", customer: "Customer", value: "Sharing value", confirmed: "Confirmed payments", remaining: "Remaining to pay", status: "Payment status", open: "Open", overview: "Balance of unique sharing charges, not the sum of overlapping documents", document: "Saved settlement", download: "Download printable HTML", print: "Print / save as PDF", send: "Send / remind through profile", sendConfirm: "I confirm sending the displayed document and current balance to all recipients of its original profile.",
@@ -235,6 +237,13 @@ class EdcSharingBilling extends HTMLElement {
     this._el("send-confirm").checked = false; this._el("payment-confirm").checked = false;
     const last = doc.deliveries.at(-1); this._el("delivery").textContent = last ? `${this._t.delivery}: ${this._t[last.status] || last.status} (${last.successful} / ${last.failed_or_uncertain})` : "";
     if (doc.data_review?.required) this._el("delivery").textContent = this._t.revisionRequired;
+    // Informativní rozdíl sazeb nemění částku dokladu ani dostupnost odeslání.
+    const priceDifferences = doc.data_review?.price_differences || [];
+    if (priceDifferences.length) {
+      const label = this._t.priceDifference;
+      const delta = priceDifferences.reduce((sum, row) => sum + Number(row.difference_czk), 0);
+      this._el("delivery").textContent += ` ${label} ${delta.toFixed(2)} CZK.`;
+    }
     this._el("payment-box").hidden = !this._data.settings.tracking;
     this._el("amount").value = doc.balance.ambiguous.length ? "" : doc.balance.remaining;
     this._el("paid-on").value = this._data.today; this._el("paid-on").max = this._data.today;

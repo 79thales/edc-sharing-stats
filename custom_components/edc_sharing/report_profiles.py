@@ -28,6 +28,7 @@ def default_profile(profile_id: str = "") -> dict[str, Any]:
         "only_new": False,
         "energy": True,
         "finance": True,
+        "economics": False,
         "group_finance_mode": "group_price",
         "payment_qr": False,
         "target_daily_mode": "group_day",
@@ -102,6 +103,7 @@ def validate_profile(profile: dict) -> dict:
         "only_new",
         "energy",
         "finance",
+        "economics",
         "payment_qr",
     ):
         if not isinstance(result[key], bool):

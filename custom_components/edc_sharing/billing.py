@@ -21,7 +21,8 @@ from .const import (
     CONF_SALE_PRICE,
     DEFAULT_SALE_PRICE,
 )
-from .ean_settings import ean_location, ean_name, target_sale_price
+from .ean_settings import configured_ean_settings, ean_location, ean_name
+from .economics import CONF_ECONOMICS, PriceSchedule, configured_schedule, sale_price_on
 from .payment import parse_czech_account
 from .report_profiles import validate_profile
 
@@ -127,6 +128,39 @@ def review_charge_data(charges: dict, rows: dict, unverified_days=()) -> dict:
                             "difference_kwh": str(measured - previous)})
     return {"required": bool(changed or pending), "changed": changed,
             "pending_days": sorted(pending), "unavailable_days": sorted(unavailable)}
+
+
+def compare_issued_prices(charges: dict, options: dict) -> list[dict]:
+    """Rozdíly ceníku na původních kWh, pouze pro zobrazení v archivu.
+
+    Starší doklady bez informace o režimu ceny zobrazují srovnání
+    s individuální sazbou, případně skupinovou. Částka je orientační
+    rozdíl v Kč před alokací haléřů, bez vlivu na saldo nebo QR.
+    """
+    if not options.get(CONF_ECONOMICS):
+        return []
+    fallback = decimal_value(options.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE))
+    group = configured_schedule(options, "group", "sale", fallback)
+    legacy = configured_ean_settings(options)
+    differences = []
+    schedules = {}
+    for row in charges.values():
+        ean = row["ean"]
+        if ean not in schedules:
+            schedules[ean] = configured_schedule(
+                options, ean, "sale", legacy.get(ean, {}).get("price")
+            )
+        target = PriceSchedule() if row.get("price_scope") == "group" else schedules[ean]
+        current = sale_price_on(date.fromisoformat(row["day"]), group, target)
+        if current is None:
+            continue
+        original = decimal_value(row["price"])
+        if original != current:
+            differences.append({
+                "day": row["day"],
+                "difference_czk": str(decimal_value(row["shared"]) * (current - original)),
+            })
+    return differences
 
 
 class BillingLedger:
@@ -321,24 +355,28 @@ class BillingLedger:
         if not selected:
             raise BillingError("no_targets")
         default_price = decimal_value(options.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE))
+        group_schedule = configured_schedule(options, "group", "sale", default_price)
+        overrides = configured_ean_settings(options)
         charges, missing, keys = {}, {}, []
         invalid_days = []
         dates = tuple(start + timedelta(days=i) for i in range((end - start).days + 1))
         for ean in selected:
             data = {row.day: row for row in rows.get(ean, ())}
-            price = (
-                default_price
+            target_schedule = (
+                PriceSchedule()
                 if group and profile["group_finance_mode"] == "group_price"
-                else target_sale_price(ean, options, default_price)
+                else configured_schedule(options, ean, "sale", overrides.get(ean, {}).get("price"))
             )
-            price = decimal_value(price)
             for day in dates:
                 key = charge_key(ean, day)
                 if key in self.state["charges"]:
                     charges[key] = deepcopy(self.state["charges"][key])
                 else:
                     row = data.get(day)
-                    if row is None:
+                    # Historická sazba platí pro nový denní podklad. Větev
+                    # s uloženým podkladem zachová původní částku i cenu.
+                    price = sale_price_on(day, group_schedule, target_schedule)
+                    if row is None or price is None:
                         missing.setdefault(ean, []).append(day.isoformat())
                         continue
                     try:
@@ -355,6 +393,7 @@ class BillingLedger:
                         "day": day.isoformat(),
                         "shared": str(shared),
                         "price": str(price),
+                        "price_scope": "group" if group and profile["group_finance_mode"] == "group_price" else "target",
                         "amount": str(value),
                     }
                 keys.append(key)

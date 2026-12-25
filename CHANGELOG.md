@@ -1,5 +1,24 @@
 # Přehled změn / Changelog
 
+## 0.3.0
+
+### Čeština
+
+- Historický ceník s náhledem změny a původními cenami převzatými při migraci.
+  Energy, nové vyúčtování a finanční reporty vybírají sazbu podle dne EDC.
+  Vystavené doklady používají vlastní podklad a v archivu lze porovnat ceny.
+- Skupinové a individuální ekonomické senzory s pokrytím dnů, volitelné
+  ekonomické srovnání v reportech a nové pohledy Ekonomika a Efektivita.
+  Hodinové mapy uvádějí počet platných vzorků i chybějící údaje.
+
+### English
+
+- Dated prices with a change preview and migration of legacy rates. Energy
+  statistics, new settlements and finance reports use the EDC delivery date.
+  Issued statements retain their source values and show a price comparison.
+- Group and recipient sensors with data coverage, optional economic comparisons
+  in reports, and Economics and Efficiency dashboard views with hourly maps.
+
 ## 0.2.14 – 2026-11-28
 
 ### Čeština

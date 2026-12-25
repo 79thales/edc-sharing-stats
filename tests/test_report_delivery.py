@@ -292,6 +292,31 @@ class ReportDeliveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Hodnota sdílení: 8.00 CZK", body)
             fetch.assert_not_awaited()
 
+    async def test_dated_recipient_report_keeps_other_eans_private(self):
+        calculation = importlib.import_module("_edc_delivery_test.calculation")
+        day = self.day.day
+        rows = {
+            ean: (calculation.TargetDailySharing(
+                ean, day, Decimal(10), Decimal(6), Decimal(4), Decimal(40),
+            ),)
+            for ean in ("consumer-example", "private-other")
+        }
+        self.entry.options["economics_schedules_v1"] = {
+            "group": {"sale": f"{day};;2", "export": f"{day};;0.5"},
+            "consumer-example": {"purchase": f"{day};;5"},
+            "private-other": {"purchase": f"{day};;999"},
+        }
+        profile = self.profile | {
+            "report_scope": "target", "target_eans": ["consumer-example"],
+            "economics": True, "ean_mode": "hidden",
+        }
+        with patch.object(self.runtime.ProfileRenderer, "_async_fetch_target_days", AsyncMock(return_value=rows)):
+            body = (await self.manager.preview(profile))[0][1]
+        self.assertIn("Hodnota podle ceníku: 8.00 CZK", body)
+        self.assertIn("Úspora proti nákupu podle ceníku: 12.00 CZK", body)
+        self.assertNotIn("private-other", body)
+        self.assertNotIn("999", body)
+
     async def test_qr_payment_uses_smtp_only_for_complete_monthly_value(self):
         from dataclasses import replace
 

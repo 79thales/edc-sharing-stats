@@ -123,6 +123,19 @@ class EnergyTests(unittest.TestCase):
                 self.energy.daily_energy_values(rows, ("a",), {}, Decimal(2), today), {}
             )
 
+    def test_energy_uses_price_at_delivery_and_keeps_energy_for_a_gap(self):
+        first, second = date(2026, 10, 1), date(2026, 10, 2)
+        rows = {"a": {day: self.row("a", day, "2") for day in (first, second)}}
+        options = {"economics_schedules_v1": {
+            "group": {"sale": "2026-10-01;2026-10-01;2"},
+            "a": {"sale": "2026-10-02;;3"},
+        }}
+        args = (rows, ("a",), options, Decimal(9), date(2026, 10, 3))
+        values = self.energy.daily_energy_values(*args)
+        self.assertEqual(values, {first: (Decimal(2), Decimal(4)), second: (Decimal(2), Decimal(6))})
+        del options["economics_schedules_v1"]["a"]
+        self.assertEqual(self.energy.daily_energy_values(*args)[second], (Decimal(2), None))
+
     def test_selection_defaults_off_and_identity_is_order_independent(self):
         self.assertEqual(self.energy.energy_targets({}), ())
         self.assertEqual(self.energy.energy_targets({"energy_targets": "a"}), ())

@@ -23,9 +23,11 @@ except ModuleNotFoundError as error:
         raise
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.edc_sharing import async_migrate_entry
 from custom_components.edc_sharing.dashboard import (
     PANEL_PATH,
     DashboardTarget,
+    build_dashboard,
     period_value_card,
     target_details_card,
 )
@@ -120,6 +122,27 @@ async def test_target_markdown_distinguishes_energy_money_and_missing_values(has
         rendered = template.async_render()
         assert "**Hodnota sdílení:** —" in rendered
         assert "5.00 CZK" not in rendered
+
+
+async def test_surplus_map_template_shows_zero_missing_and_sample_count(hass):
+    """Ověří skutečný Jinja renderer HA a zachování cesty na hlavní pohled."""
+    entity = "sensor.edc_surplus_fixture"
+    hass.states.async_set(entity, "2026-10-25", {
+        "data_end": "2026-10-25",
+        "cells_7_start": "2026-10-19",
+        "cells_7": {"6_2": {"unused_kwh": 0.0, "samples": 2}},
+    })
+    dashboard = build_dashboard(
+        title="EDC test", url_path="edc-test",
+        entities={"surplus_hourly_analysis": entity}, statistics={},
+    )
+    efficiency = next(view for view in dashboard["views"] if view["path"] == "efficiency")
+    assert efficiency["back_path"] == "/edc-test/overview"
+    markdown = efficiency["sections"][0]["cards"][1]
+    rendered = Template(markdown["content"], hass).async_render()
+    assert "2026-10-19" in rendered
+    assert "⬜ 0.0 (2)" in rendered
+    assert "—|" in rendered
 
 
 async def test_period_value_marks_current_price_and_does_not_zero_missing_days(hass):
@@ -305,6 +328,8 @@ async def test_helper_panels_preserve_the_native_options_menu_for_each_group(
             "general",
             "ean_settings",
             "energy_settings",
+            "economics",
+            "efficiency_range",
             "payment_settings",
             "profiles",
             "dashboard",
@@ -327,6 +352,41 @@ async def test_helper_panels_preserve_the_native_options_menu_for_each_group(
             assert menu["step_id"] == "init"
         assert entry.options == before
         assert entry.data == before_data
+
+
+async def test_dated_price_options_preview_requires_confirmation(hass):
+    """Náhled nesmí zapsat ceník, potvrzení uloží přesnou zobrazenou verzi."""
+    entry = add_entry(hass)
+    hass.config_entries.async_update_entry(entry, version=3)
+    before = dict(entry.options)
+    menu = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = menu["flow_id"]
+    await hass.config_entries.options.async_configure(flow, {"next_step_id": "economics"})
+    await hass.config_entries.options.async_configure(flow, {"scope": "group"})
+    form = await hass.config_entries.options.async_configure(flow, {
+        "sale": "2026-01-01;;2,50", "export": "2026-01-01;;-0,10",
+    })
+    assert form["step_id"] == "economics_preview"
+    assert entry.options == before
+    result = await hass.config_entries.options.async_configure(flow, {"apply": True})
+    assert result["type"] == "create_entry"
+    schedules = entry.options["economics_schedules_v1"]["group"]
+    assert schedules == {"sale": "2026-01-01;;2.50", "export": "2026-01-01;;-0.10"}
+
+
+async def test_migration_keeps_original_prices_and_is_idempotent(hass):
+    """Výchozí ceník zachová individuální nulu bez přepisu jiných voleb."""
+    entry = add_entry(hass)
+    options = dict(entry.options) | {
+        "ean_settings": {"1111111111111111": {"price": "0"}},
+    }
+    hass.config_entries.async_update_entry(entry, options=options)
+    assert await async_migrate_entry(hass, entry)
+    assert entry.version == 3
+    expected = options | {"economics_baseline_v1": {"group": "2", "1111111111111111": "0"}}
+    assert entry.options == expected
+    assert await async_migrate_entry(hass, entry)
+    assert entry.options == expected
 
 
 async def test_core_lovelace_create_save_and_duplicate_protection(

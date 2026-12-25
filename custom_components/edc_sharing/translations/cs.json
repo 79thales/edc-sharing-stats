@@ -43,6 +43,8 @@
           "general": "Obecné nastavení a původní tlačítka",
           "ean_settings": "Detaily EAN a ceny",
           "energy_settings": "Příjem ze sdílení v Energy dashboardu",
+          "economics": "Ekonomika sdílení",
+          "efficiency_range": "Vlastní období analýzy přetoků",
           "payment_settings": "Účet pro QR platby",
           "profiles": "Profily reportů",
           "dashboard": "Vygenerovat dashboard",
@@ -98,6 +100,30 @@
           "use_group_price": "Je-li zapnuto, tento cílový EAN používá stávající prodejní cenu celé skupiny.",
           "price": "Použije se jen při vypnuté volbě prodejní ceny skupiny."
         }
+      },
+      "economics": {
+        "title": "Ekonomika sdílení",
+        "data": {"scope": "Skupina nebo odběrné místo"}
+      },
+      "economics_prices": {
+        "title": "Historický ceník",
+        "description": "Jeden řádek na období ve formátu RRRR-MM-DD;RRRR-MM-DD;cena. Konec je včetně. Při prázdném konci platí cena do odvolání. Potvrzením můžete změnit ekonomické souhrny za minulost.",
+        "data": {
+          "sale": "Cena sdílení (Kč/kWh)",
+          "export": "Alternativní výkup (Kč/kWh)",
+          "purchase": "Alternativní nákup bez fixních poplatků (Kč/kWh)",
+          "confirm": "Potvrzuji i případný přepočet historie"
+        }
+      },
+      "efficiency_range": {
+        "title": "Vlastní období analýzy přetoků",
+        "description": "Vyberte první a poslední den. Mapa používá dostupné hodinové vzorky. Ponechte obě pole prázdná pro vymazání výběru.",
+        "data": {"start": "První den", "end": "Poslední den"}
+      },
+      "economics_preview": {
+        "title": "Náhled dopadu ceníku",
+        "description": "Změněná ocenění za jednotlivé dny a místa: {changed}. Bez ceny v jednom z ceníků: {missing}. Rozdíl známých ocenění: {difference} Kč. Náhled vychází z úplných uložených denních dat. Vystavené doklady mají vlastní uložený podklad.",
+        "data": {"apply": "Použít zobrazenou změnu"}
       },
       "energy_settings": {
         "title": "Příjem ze sdílení v Energy dashboardu",
@@ -160,6 +186,7 @@
           "only_new": "Odeslat pouze při změně dat",
           "energy": "Zahrnout energii a pokrytí",
           "finance": "Zahrnout cenu a hodnotu sdílení",
+          "economics": "Přidat ekonomické srovnání podle historického ceníku",
           "group_finance_mode": "Výpočet financí celé skupiny",
           "payment_qr": "Přiložit výzvu k platbě QR kódem",
           "target_daily_mode": "Datum denního reportu cílových EANů",
@@ -206,6 +233,9 @@
       "report_failed": "Report se nepodařilo připravit nebo předat všem příjemcům. Zkontrolujte dostupnost EDC a nastavení SMTP.",
       "no_eans": "EDC zatím nevrátilo žádný EAN. Načtěte data EDC a zkuste to znovu.",
       "invalid_ean_settings": "Zadejte platný název, lokalitu a nezápornou vlastní cenu.",
+      "invalid_economics_schedule": "Zkontrolujte formát, cenu a překrývající se období.",
+      "economics_price_gap": "Doplňte platnou cenu pro dny, které již byly oceněny.",
+      "invalid_efficiency_range": "Vyplňte obě data ve správném pořadí.",
       "invalid_payment_settings": "Zadejte platné číslo českého účtu a čtyřmístný kód banky, nebo nechte obě pole prázdná pro odstranění účtu QR plateb.",
       "payment_not_configured": "Před zapnutím QR platby v profilu reportu nastavte účet QR plateb pro tuto skupinu sdílení."
     },
@@ -242,6 +272,15 @@
       }
     },
     "sensor": {
+      "economic_sharing_cost": {"name": "Náklady na sdílení v dostupném měsíci"},
+      "economic_purchase_value": {"name": "Alternativní nákup v dostupném měsíci"},
+      "economic_savings": {"name": "Úspora v dostupném měsíci"},
+      "economic_savings_percentage": {"name": "Procentuální úspora v dostupném měsíci"},
+      "surplus_hourly_analysis": {"name": "Hodinová analýza přetoků"},
+      "economic_sharing_value": {"name": "Hodnota sdílení v dostupném měsíci"},
+      "economic_producer_benefit": {"name": "Přínos sdílejících v dostupném měsíci"},
+      "economic_recipient_savings": {"name": "Úspory příjemců v dostupném měsíci"},
+      "economic_group_benefit": {"name": "Přínos skupiny v dostupném měsíci"},
       "shared_today": {
         "name": "Nasdíleno – poslední dostupný den"
       },

@@ -22,7 +22,12 @@ from homeassistant.const import PERCENTAGE, UnitOfEnergy
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.util.unit_conversion import EnergyConverter, UnitlessRatioConverter
 
-from .calculation import DailySharing, HourlySharing, TargetDailySharing, TargetHourlySharing
+from .calculation import (
+    DailySharing,
+    HourlySharing,
+    TargetDailySharing,
+    TargetHourlySharing,
+)
 from .const import DOMAIN
 from .ean_settings import ean_name
 from .energy import (
@@ -63,6 +68,9 @@ def async_import_energy_history(
             ("shared", 0, UnitOfEnergy.KILO_WATT_HOUR, EnergyConverter.UNIT_CLASS,
              "Placená sdílená energie" if czech else "Paid shared energy"),
         ):
+            # Součet peněz musí pokrývat všechny dny aktualizované řady.
+            if any(values[day][index] is None for day in values):
+                continue
             points = cumulative_daily_points({day: value[index] for day, value in values.items()}, local_tz)
             if not points:
                 continue

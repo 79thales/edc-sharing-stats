@@ -81,6 +81,48 @@ An administrator can generate a named dashboard in the EDC Share2 sections style
 
 ## Česká dokumentace
 
+### Ekonomika sdílení a historický ceník
+
+V nastavení skupiny otevřete **Ekonomika sdílení** a vyberte skupinu nebo
+odběrné místo. Do jednotlivých polí zadejte jeden interval na řádek, například
+`2026-04-01;2026-09-30;2,50` nebo `2026-10-01;;2,80;Zimní sazba`. Čtvrté
+pole je volitelná poznámka. Datum konce platí
+včetně. Individuální cena má přednost, jinak se použije platná skupinová cena.
+Migrace uloží výchozí původní sazby. Dokud ceník nezapnete, zůstává způsob
+oceňování podle dosavadního nastavení. Částka za
+alternativní nákup má zahrnovat pouze složky, které lze sdílením ušetřit.
+Alternativní výkup lze zadat i záporně.
+
+Čtyři senzory v Kč ukazují hodnotu sdílení, rozdíl proti výkupu, úspory
+proti alternativnímu nákupu a společný přínos. Posuzují dny od začátku měsíce
+do posledního dostupného dne EDC. Atributy uvádějí rozsah a počet ověřených
+dnů. Mezery, neshoda denních součtů nebo chybějící cena ponechají dotčený
+výsledek nedostupný. Alternativní výkup předpokládá společnou sazbu skupiny.
+Náhled před uložením vyčíslí rozdíl na úplných uložených dnech. Ceník používají
+také statistiky příjmu v Energy, nové podklady vyúčtování a finanční reporty.
+Vystavený doklad a evidovaná úhrada používají svůj uložený finanční podklad.
+Pokud některému dni chybí cena, import součtové řady v Kč počká na doplnění
+ceny, zatímco úplné údaje v kWh lze dále obnovovat.
+
+Při generování dashboardu s detaily vzniknou samostatné pohledy Ekonomika
+a Efektivita. První obsahuje i samostatné ekonomické senzory odběrných míst.
+Mapa ukazuje průměrný nevyužitý přetok v kWh za hodinu a počet vzorků za
+7, 30 nebo 90 dní, za dostupný měsíc, předchozí měsíc, rok a vlastní rozsah.
+Vlastní rozsah nastavíte v **Vlastní období analýzy přetoků**. Pokrytí
+vychází z hodin uchovávaných koordinátorem. Horní odhad potenciálu vychází
+ze současného přebytku a dokupu na úrovni hodin. Nezachycuje překryv
+uvnitř čtvrthodinových intervalů EDC.
+Ve finančním profilu příjemce nebo skupiny lze volitelně zapnout ekonomické
+srovnání. Report jej přidá při úplných cenách a měření. Příjemce uvidí
+pouze vlastní úsporu.
+
+In the integration options, open **Sharing economics** to configure dated
+prices for the group and individual recipients. Enter one interval per line,
+for example `2026-04-01;2026-09-30;2.50`. The end is inclusive and may be
+omitted. The four economics sensors and generated dashboard section display
+the latest available EDC month, with the verified dates exposed as attributes.
+Alternative purchase prices should include only avoidable charges.
+
 ### Hodinová historie jednotlivých odběrných míst (v0.2.0)
 
 Pro každé odběrné místo se importují externí statistiky `edc_sharing:<group>_<EAN>_shared_hourly`, `_consumption_hourly`, `_grid_hourly` (kWh) a `_coverage_hourly` (%). Přesné ID najdete v atributu `hourly_statistic_id` senzoru příslušné hodnoty za poslední dostupný den. Nejde o nové živé senzory výkonu: data mají původní čas EDC a obvykle přibližně denní zpoždění. Pro graf jednotlivých hodin použijte hodinové období a hodnotu `mean`; statistiky nemají kumulativní `sum`. Pokrytí hodiny je poměr součtu sdílení a součtu spotřeby, nikoli průměr čtvrthodinových procent. Pro denní součty a denní pokrytí používejte existující denní agregace, nikoli průměr hodinových hodnot.

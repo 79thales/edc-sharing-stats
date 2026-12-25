@@ -23,6 +23,7 @@ from .billing import (
     PANEL_PATH,
     BillingError,
     BillingLedger,
+    compare_issued_prices,
     fingerprint,
     profile_routing,
     review_charge_data,
@@ -142,7 +143,7 @@ class BillingManager:
                 profile=profile,
                 rows=rows,
                 group_days={row.day: row for row in getattr(data, "days", ())},
-                options=self.entry.options,
+                options=dict(self.entry.data) | dict(self.entry.options),
                 group_name=str(self.entry.data.get(CONF_SSE_NAME) or self.entry.title),
                 start=start,
                 end=end,
@@ -172,8 +173,11 @@ class BillingManager:
         coordinator = getattr(runtime, "coordinator", None)
         start, end = date.fromisoformat(document["start"]), date.fromisoformat(document["end"])
         rows = coordinator.target_days_for_range(start, end + timedelta(days=1)) if coordinator else {}
-        return review_charge_data(document["charges"], rows,
-                                  getattr(coordinator, "profile_revision_pending_days", set()))
+        review = review_charge_data(document["charges"], rows,
+                                    getattr(coordinator, "profile_revision_pending_days", set()))
+        options = dict(self.entry.data) | dict(self.entry.options)
+        review["price_differences"] = compare_issued_prices(document["charges"], options)
+        return review
 
     async def _document(self, ledger: BillingLedger, document_id: str) -> dict:
         document = ledger.document(document_id)

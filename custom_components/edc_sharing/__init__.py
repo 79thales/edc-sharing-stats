@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from decimal import Decimal
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
@@ -17,8 +18,16 @@ from homeassistant.helpers.typing import ConfigType
 
 from .api import EdcApiClient
 from .connection import async_get_api_client
-from .const import CONF_SSE_ID, DOMAIN, config_entry_unique_id
+from .const import (
+    CONF_SALE_PRICE,
+    CONF_SSE_ID,
+    DEFAULT_SALE_PRICE,
+    DOMAIN,
+    config_entry_unique_id,
+)
 from .coordinator import EdcSharingCoordinator
+from .ean_settings import configured_ean_settings
+from .economics import CONF_ECONOMICS_BASELINE
 from .report import EdcReportManager
 
 PLATFORMS = (Platform.SENSOR, Platform.BUTTON)
@@ -62,15 +71,32 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Make config entries unique per account and sharing group."""
+    """Jedním zápisem převezme původní sazby jako výchozí historický ceník.
+
+    Zdrojové ceny a vyúčtování zůstávají ve svých úložištích. Po
+    přerušení před uložením lze migraci opakovat s totožným výsledkem.
+    """
+    if entry.version > 3:
+        return False
+    if entry.version == 3:
+        return True
+    options = dict(entry.options)
+    if CONF_ECONOMICS_BASELINE not in options:
+        group_price = Decimal(str(options.get(
+            CONF_SALE_PRICE, entry.data.get(CONF_SALE_PRICE, DEFAULT_SALE_PRICE)
+        )))
+        options[CONF_ECONOMICS_BASELINE] = {
+            "group": str(group_price),
+            **{
+                ean: str(settings["price"])
+                for ean, settings in configured_ean_settings(options).items()
+                if "price" in settings
+            },
+        }
+    unique_id = entry.unique_id
     if entry.version == 1:
-        hass.config_entries.async_update_entry(
-            entry,
-            unique_id=config_entry_unique_id(
-                entry.data[CONF_USERNAME], entry.data[CONF_SSE_ID]
-            ),
-            version=2,
-        )
+        unique_id = config_entry_unique_id(entry.data[CONF_USERNAME], entry.data[CONF_SSE_ID])
+    hass.config_entries.async_update_entry(entry, unique_id=unique_id, options=options, version=3)
     return True
 
 

@@ -551,13 +551,52 @@ class ReportProfileFlowTests(unittest.IsolatedAsyncioTestCase):
         invalid = await self.flow.async_step_energy_settings({"energy_targets": ["producer-example"]})
         self.assertIn("base", invalid["errors"])
 
+    async def test_economics_preview_validates_sale_gaps_and_stale_options(self):
+        """Přímé volání skutečné OptionsFlow ověří náhled nad uloženým dnem."""
+        day = date(2026, 4, 1)
+        self.entry.runtime_data = SimpleNamespace(coordinator=SimpleNamespace(
+            eans=[], _history_target_days={
+                "example": {day: SimpleNamespace(complete=True, shared=Decimal(10))},
+            },
+        ))
+        await self.flow.async_step_economics({"scope": "group"})
+        invalid = await self.flow.async_step_economics_prices({"sale": "2026-04-02;;3"})
+        self.assertEqual(invalid["errors"]["base"], "economics_price_gap")
+        form = await self.flow.async_step_economics_prices({"sale": "2026-04-01;;3"})
+        self.assertEqual(form["step_id"], "economics_preview")
+        self.assertEqual(form["description_placeholders"]["difference"], "10.00")
+        self.assertNotIn("economics_schedules_v1", self.entry.options)
+        self.entry.options["sale_price"] = 4
+        stale = await self.flow.async_step_economics_preview({"apply": True})
+        self.assertEqual(stale["step_id"], "economics_prices")
+
+    async def test_migrated_prices_survive_a_second_migration(self):
+        """Ověří verzi a migraci s původní skupinovou i nulovou individuální cenou."""
+        from custom_components.edc_sharing import async_migrate_entry
+
+        self.entry.version = 2
+        self.entry.unique_id = "previous"
+        self.entry.options["ean_settings"] = {"example": {"price": "0"}}
+
+        def update_entry(entry, **kwargs):
+            for key, value in kwargs.items():
+                setattr(entry, key, value)
+
+        update = Mock(side_effect=update_entry)
+        hass = SimpleNamespace(config_entries=SimpleNamespace(async_update_entry=update))
+        self.assertTrue(await async_migrate_entry(hass, self.entry))
+        self.assertEqual(self.entry.options["economics_baseline_v1"], {"group": "2", "example": "0"})
+        self.assertTrue(await async_migrate_entry(hass, self.entry))
+        update.assert_called_once()
+
     async def test_profile_creation_validation_and_legacy_preservation(self):
         from custom_components.edc_sharing.report_profiles import default_profile
 
         menu = await self.flow.async_step_init()
         self.assertEqual(
             menu["menu_options"],
-            ["general", "ean_settings", "energy_settings", "payment_settings", "profiles", "dashboard", "billing"],
+            ["general", "ean_settings", "energy_settings", "economics", "efficiency_range",
+             "payment_settings", "profiles", "dashboard", "billing"],
         )
         form = await self.flow.async_step_profiles({"profile": "new"})
         values = default_profile() | {
