@@ -176,8 +176,14 @@ async def test_bundled_value_template_uses_the_exact_generator_cards():
         f"surplus_utilization_{period}": f"sensor.example_utilization_{period}"
         for period in ("latest_available_day", "this_week", "this_month", "this_year")
     }
-    assert sections[0]["cards"][1]["content"].rstrip() == target_details_card([target])["content"].rstrip()
-    assert sections[1]["cards"][1]["content"].rstrip() == period_value_card(entities)["content"].rstrip()
+    # Vyhledej nativní karty podle obsahu. Pořadí dalších sekcí šablony
+    # smí generátor rozšířit bez změny těchto dvou sdílených karet.
+    contents = {
+        card["content"].rstrip() for section in sections for card in section["cards"]
+        if card["type"] == "markdown"
+    }
+    assert target_details_card([target])["content"].rstrip() in contents
+    assert period_value_card(entities)["content"].rstrip() in contents
 
 
 async def test_preview_uses_renamed_registry_entities_and_is_read_only(
@@ -354,6 +360,7 @@ async def test_helper_panels_preserve_the_native_options_menu_for_each_group(
         assert entry.data == before_data
 
 
+@pytest.mark.usefixtures("recorder_mock")
 async def test_dated_price_options_preview_requires_confirmation(hass):
     """Náhled nesmí zapsat ceník, potvrzení uloží přesnou zobrazenou verzi."""
     entry = add_entry(hass)
